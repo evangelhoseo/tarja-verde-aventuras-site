@@ -1,0 +1,46 @@
+name: Publicar pedido aprovado
+
+on:
+  repository_dispatch:
+    types: [pedido-publicar]
+
+concurrency:
+  group: pedidos
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      N: ${{ github.event.client_payload.numero }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validar número do pedido
+        run: |
+          [[ "$N" =~ ^[0-9]{1,6}$ ]] || { echo "numero invalido"; exit 1; }
+
+      - name: Juntar o PR no main
+        id: merge
+        run: |
+          gh pr merge "pedido-$N" --repo "${{ github.repository }}" --squash --delete-branch
+
+      - name: Avisar a planilha
+        if: always()
+        env:
+          SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          SEGREDO: ${{ secrets.APPS_SCRIPT_SEGREDO }}
+          JOB: ${{ job.status }}
+        run: |
+          if [ "$JOB" = "success" ]; then
+            S=publicado; M="No ar em alguns minutos."
+          else
+            S=erro; M="Não consegui publicar. O Flávio foi avisado."
+          fi
+          jq -n --arg segredo "$SEGREDO" --arg numero "$N" --arg status "$S" --arg obs "$M" \
+            '{segredo:$segredo,numero:$numero,status:$status,preview:"",obs:$obs}' > corpo.json
+          curl -sL -H 'Content-Type: application/json' --data @corpo.json "$SCRIPT_URL" | head -c 300
